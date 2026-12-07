@@ -1,0 +1,314 @@
+---
+title: "Healthcare Data Analysis"
+author: "Cody Conrad"
+date: "2026-11-28"
+output: word_document
+---
+
+# 1. Define Objectives
+
+The objective of this analysis is to compare the performance of Decision Tree and Random Forest algorithms in classifying breast tumors as benign or malignant. Both models will be evaluated using the same dataset and performance metrics. The results will help determine which algorithm is more effective and how machine learning could support healthcare professionals in identifying tumors that require further examination.
+
+# 2. Data Collection & Understanding
+
+The Breast Cancer Wisconsin (Diagnostic) dataset was obtained from the UCI Machine Learning Repository. The dataset contains measurements of cell nuclei obtained from breast mass samples. The diagnosis variable identifies whether a tumor is benign or malignant.
+
+```{r}
+library(tidyverse)
+library(rpart)
+library(rpart.plot)
+library(randomForest)
+
+# Import the dataset
+cancer <- read.csv(
+  "https://archive.ics.uci.edu/ml/machine-learning-databases/breast-cancer-wisconsin/wdbc.data",
+  header = FALSE
+)
+
+# Assign column names
+colnames(cancer) <- c(
+  "ID",
+  "Diagnosis",
+  paste0("Feature_", 1:30)
+)
+
+# Dataset dimensions
+dim(cancer)
+
+# Dataset structure
+str(cancer)
+
+# Dataset summary
+summary(cancer)
+
+# Preview the dataset
+head(cancer)
+
+# Diagnosis distribution
+table(cancer$Diagnosis)
+```
+
+The dataset contains 569 observations and 32 variables, including an identification number, diagnosis, and 30 numerical features. There are 357 benign cases and 212 malignant cases. Diagnosis will be used as the dependent variable for both classification models.
+
+# 3. Data Cleaning & Preparation
+
+The dataset was checked for missing values and duplicate observations. The ID column was removed because it does not provide meaningful information for classification. Diagnosis was converted into a categorical variable, and the dataset was divided into training and testing sets using an 80/20 split.
+
+```{r}
+# Check for missing values
+sum(is.na(cancer))
+
+# Check for duplicate observations
+sum(duplicated(cancer))
+
+# Remove ID column
+cancer_clean <- cancer %>%
+  select(-ID) %>%
+  mutate(
+    Diagnosis = factor(
+      Diagnosis,
+      levels = c("B", "M"),
+      labels = c("Benign", "Malignant")
+    )
+  )
+
+# Cleaned dataset dimensions
+dim(cancer_clean)
+
+# Split into training and testing sets
+set.seed(123)
+
+train_index <- sample(
+  1:nrow(cancer_clean),
+  0.8 * nrow(cancer_clean)
+)
+
+cancer_train <- cancer_clean[train_index, ]
+cancer_test <- cancer_clean[-train_index, ]
+
+# Training and testing dimensions
+dim(cancer_train)
+dim(cancer_test)
+
+# Diagnosis distribution
+table(cancer_train$Diagnosis)
+table(cancer_test$Diagnosis)
+```
+
+No missing values or duplicate observations were identified. After removing the ID column, the dataset contained 569 observations and 31 variables. The training dataset contained 455 observations, while the testing dataset contained 114 observations. Both datasets contained benign and malignant cases.
+
+# 4. Exploratory Data Analysis (EDA)
+
+Exploratory data analysis was conducted to examine the distribution of diagnoses and identify differences in cell measurements between benign and malignant tumors.
+
+```{r}
+# Diagnosis distribution
+ggplot(cancer_clean, aes(x = Diagnosis, fill = Diagnosis)) +
+  geom_bar() +
+  scale_fill_manual(values = c("steelblue", "firebrick")) +
+  labs(title = "Distribution of Breast Cancer Diagnoses",
+       x = "Diagnosis",
+       y = "Number of Observations") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+# Mean radius by diagnosis
+ggplot(cancer_clean,
+       aes(x = Diagnosis, y = Feature_1, fill = Diagnosis)) +
+  geom_boxplot() +
+  scale_fill_manual(values = c("steelblue", "firebrick")) +
+  labs(title = "Mean Radius by Diagnosis",
+       x = "Diagnosis",
+       y = "Mean Radius") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+# Relationship between mean radius and mean area
+ggplot(cancer_clean,
+       aes(x = Feature_1, y = Feature_4, color = Diagnosis)) +
+  geom_point(alpha = 0.7) +
+  scale_color_manual(values = c("steelblue", "firebrick")) +
+  labs(title = "Mean Radius vs. Mean Area",
+       x = "Mean Radius",
+       y = "Mean Area",
+       color = "Diagnosis") +
+  theme_minimal()
+```
+
+The exploratory analysis showed that benign cases were more common than malignant cases. Malignant cases generally had larger mean radius and mean area measurements. The scatter plot showed a strong positive relationship between these two features. Although some overlap exists between the diagnoses, these measurements appear useful for classification.
+
+# 5. Data Modeling & Analysis
+
+Decision Tree and Random Forest were selected to classify breast tumors as benign or malignant. A Decision Tree provides an interpretable classification model, while Random Forest combines multiple decision trees to improve predictive performance. Both models were trained and evaluated using the same datasets.
+
+## 5.1 Decision Tree
+
+```{r}
+# Build Decision Tree model
+set.seed(123)
+
+tree_model <- rpart(
+  Diagnosis ~ .,
+  data = cancer_train,
+  method = "class"
+)
+
+# Model summary
+print(tree_model)
+
+# Visualize Decision Tree
+rpart.plot(tree_model)
+
+# Generate predictions
+tree_predictions <- predict(
+  tree_model,
+  newdata = cancer_test,
+  type = "class"
+)
+
+# Confusion matrix
+tree_confusion <- table(
+  Actual = cancer_test$Diagnosis,
+  Predicted = tree_predictions
+)
+
+tree_confusion
+
+# Calculate accuracy
+tree_accuracy <- mean(
+  tree_predictions == cancer_test$Diagnosis
+)
+
+tree_accuracy
+```
+
+## 5.2 Random Forest
+
+```{r}
+# Build Random Forest model
+set.seed(123)
+
+rf_model <- randomForest(
+  Diagnosis ~ .,
+  data = cancer_train,
+  ntree = 500,
+  importance = TRUE
+)
+
+# Model summary
+print(rf_model)
+
+# Generate predictions
+rf_predictions <- predict(
+  rf_model,
+  newdata = cancer_test
+)
+
+# Confusion matrix
+rf_confusion <- table(
+  Actual = cancer_test$Diagnosis,
+  Predicted = rf_predictions
+)
+
+rf_confusion
+
+# Calculate accuracy
+rf_accuracy <- mean(
+  rf_predictions == cancer_test$Diagnosis
+)
+
+rf_accuracy
+
+# Variable importance
+importance(rf_model)
+
+# Variable importance plot
+varImpPlot(rf_model, n.var = 10,
+           main = "Top 10 Important Features")
+```
+
+The Decision Tree achieved an accuracy of 92.98%, while Random Forest achieved an accuracy of 96.49%. Random Forest correctly classified 110 of the 114 testing observations and produced fewer incorrect predictions. Feature_23, representing worst perimeter, was identified as an important predictor in both models.
+
+# 6. Visualization & Reporting
+
+Model performance was compared using accuracy, precision, sensitivity, specificity, and F1-score. Sensitivity is particularly important in this analysis because incorrectly classifying a malignant tumor as benign could have serious consequences.
+
+```{r}
+# Function to calculate performance metrics
+calculate_metrics <- function(cm) {
+  TN <- cm[1, 1]
+  FP <- cm[1, 2]
+  FN <- cm[2, 1]
+  TP <- cm[2, 2]
+
+  accuracy <- (TP + TN) / sum(cm)
+  precision <- TP / (TP + FP)
+  sensitivity <- TP / (TP + FN)
+  specificity <- TN / (TN + FP)
+  f1 <- 2 * TP / (2 * TP + FP + FN)
+
+  c(
+    Accuracy = accuracy,
+    Precision = precision,
+    Sensitivity = sensitivity,
+    Specificity = specificity,
+    F1_Score = f1
+  )
+}
+
+# Compare both models
+model_comparison <- rbind(
+  "Decision Tree" = calculate_metrics(tree_confusion),
+  "Random Forest" = calculate_metrics(rf_confusion)
+)
+
+# Display performance comparison
+knitr::kable(
+  round(model_comparison * 100, 2),
+  caption = "Model Performance Comparison (%)"
+)
+
+# Baseline accuracy
+baseline_accuracy <- mean(
+  cancer_test$Diagnosis == "Benign"
+)
+
+baseline_accuracy
+
+# Prepare data for visualization
+comparison_plot <- as.data.frame(model_comparison) %>%
+  rownames_to_column("Model") %>%
+  pivot_longer(
+    cols = -Model,
+    names_to = "Metric",
+    values_to = "Score"
+  )
+
+# Model performance comparison plot
+ggplot(comparison_plot,
+       aes(x = Metric, y = Score * 100, fill = Model)) +
+  geom_col(position = "dodge") +
+  scale_fill_manual(values = c("steelblue", "firebrick")) +
+  scale_y_continuous(limits = c(0, 100)) +
+  coord_flip() +
+  labs(title = "Machine Learning Model Performance",
+       x = "Evaluation Metric",
+       y = "Performance (%)",
+       fill = "Model") +
+  theme_minimal()
+```
+
+Both models performed substantially better than the baseline accuracy of 53.51%. Random Forest achieved higher scores across all five evaluation metrics. Its sensitivity of 96.23% indicates that it correctly identified most malignant cases in the testing dataset. Based on these results, Random Forest was the better-performing model.
+
+# 7. Insights & Recommendations
+
+Based on the results, Random Forest was the more effective algorithm for classifying breast tumors. It achieved an accuracy of 96.49% and correctly identified 51 of the 53 malignant cases in the testing dataset. It also produced fewer false positives and false negatives than the Decision Tree.
+
+Machine learning could support healthcare professionals by identifying potentially malignant cases that require further examination. The analysis also identified worst perimeter as an important predictor in both models.
+
+Although both models performed well, the dataset was relatively small, and performance was evaluated using a single training and testing split. Additional data and clinical validation would be necessary before implementing these models in a healthcare setting. Machine learning should support medical decisions rather than replace professional judgment.
+
+# 8. References
+
+Wolberg, W., Mangasarian, O., Street, N., & Street, W. (1993). Breast Cancer Wisconsin (Diagnostic) [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5DW2B
+

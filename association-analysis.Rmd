@@ -1,0 +1,248 @@
+---
+title: "Association Analysis"
+author: "Cody Conrad"
+date: "2026-11-22"
+output: pdf_document
+---
+
+# Objective
+
+The objective of this analysis is to identify associations between mushroom characteristics and whether mushrooms are edible or poisonous. The Apriori algorithm will be used to discover patterns and evaluate them using support, confidence, and lift.
+
+# Step 1 - Load the Dataset
+
+```{r}
+mushroom <- read.csv(
+  "https://archive.ics.uci.edu/ml/machine-learning-databases/mushroom/agaricus-lepiota.data",
+  header = FALSE,
+  stringsAsFactors = FALSE
+)
+
+dim(mushroom)
+head(mushroom)
+```
+
+The Mushroom dataset was obtained from the UCI Machine Learning Repository. It contains 8,124 observations and 23 columns, including mushroom classification and physical characteristics.
+
+# Step 2 - Data Understanding
+
+```{r}
+colnames(mushroom) <- c(
+  "class", "cap_shape", "cap_surface", "cap_color",
+  "bruises", "odor", "gill_attachment",
+  "gill_spacing", "gill_size", "gill_color",
+  "stalk_shape", "stalk_root",
+  "stalk_surface_above_ring", "stalk_surface_below_ring",
+  "stalk_color_above_ring", "stalk_color_below_ring",
+  "veil_type", "veil_color", "ring_number",
+  "ring_type", "spore_print_color",
+  "population", "habitat"
+)
+
+str(mushroom)
+table(mushroom$class)
+summary(mushroom)
+```
+
+The dataset contains 4,208 edible mushrooms and 3,916 poisonous mushrooms. The two classes are fairly balanced, with slightly more edible mushrooms.
+
+# Step 3 - Data Cleaning and Preparation
+
+```{r}
+# Check for missing values
+colSums(is.na(mushroom))
+
+# Check for unknown values
+table(mushroom$stalk_root)
+
+# Check for duplicate rows
+sum(duplicated(mushroom))
+
+# Convert unknown values to NA
+mushroom$stalk_root[mushroom$stalk_root == "?"] <- NA
+
+# Remove the stalk_root column due to missing values
+mushroom$stalk_root <- NULL
+
+# Convert all variables to factors
+mushroom[] <- lapply(mushroom, as.factor)
+
+# Confirm cleaned dataset
+dim(mushroom)
+sum(is.na(mushroom))
+```
+
+The dataset uses question marks to represent unknown stalk-root values. This column was removed, and the remaining variables were converted into factors. The cleaned dataset contains 8,124 rows, 22 columns, and no missing values.
+
+# Step 4 - Exploratory Data Analysis
+
+```{r}
+# Plot 1 - Mushroom Classification
+barplot(
+  table(mushroom$class),
+  main = "Edible vs. Poisonous Mushrooms",
+  xlab = "Classification (e = Edible, p = Poisonous)",
+  ylab = "Number of Mushrooms",
+  col = c("lightgreen", "salmon")
+)
+
+# Plot 2 - Mushroom Odor Distribution
+barplot(
+  table(mushroom$odor),
+  main = "Mushroom Odor Distribution",
+  xlab = "Odor Category",
+  ylab = "Number of Mushrooms",
+  col = "lightblue"
+)
+
+# Plot 3 - Odor by Classification
+barplot(
+  table(mushroom$odor, mushroom$class),
+  main = "Mushroom Odor by Classification",
+  xlab = "Classification",
+  ylab = "Number of Mushrooms",
+  col = rainbow(length(levels(mushroom$odor))),
+  legend.text = TRUE
+)
+```
+
+The graphs show the distribution of edible and poisonous mushrooms and the different odor categories. Comparing odor with classification helps identify characteristics that may be useful for association analysis.
+
+# Step 5 - Prepare Data for Association Analysis
+
+```{r}
+library(arules)
+
+# Convert categorical data into transactions
+mushroom_transactions <- as(mushroom, "transactions")
+
+# View transaction summary
+summary(mushroom_transactions)
+
+# View the first five transactions
+inspect(head(mushroom_transactions, 5))
+
+# Check transaction dimensions
+dim(mushroom_transactions)
+```
+
+The categorical dataset was converted into transactions for the Apriori algorithm. The resulting data contains 8,124 transactions and 114 unique items.
+
+# Step 6 - Apriori Association Rules
+
+```{r}
+# Run Apriori algorithm
+mushroom_rules <- apriori(
+  mushroom_transactions,
+  parameter = list(
+    supp = 0.05,
+    conf = 0.80,
+    minlen = 2,
+    maxlen = 4
+  ),
+  appearance = list(
+    rhs = c("class=e", "class=p"),
+    default = "lhs"
+  )
+)
+
+# View number of association rules
+length(mushroom_rules)
+
+# View summary of rules
+summary(mushroom_rules)
+
+# Display top 10 rules by lift
+top_rules <- head(
+  sort(mushroom_rules, by = "lift", decreasing = TRUE),
+  10
+)
+
+inspect(top_rules)
+```
+
+The Apriori algorithm generated 5,814 association rules using a minimum support of 5% and confidence of 80%. Several rules had 100% confidence, including foul odor predicting poisonous mushrooms. The highest lift was approximately 2.07, indicating a strong association with poisonous classification in this dataset.
+
+# Step 7 - Evaluating Association Rules
+
+```{r}
+# Select rules with high confidence and lift
+strong_rules <- subset(
+  mushroom_rules,
+  subset = confidence >= 0.95 & lift > 1.5
+)
+
+# Count strong rules
+length(strong_rules)
+
+# Display top 10 strong rules by support
+top_strong_rules <- head(
+  sort(strong_rules, by = "support", decreasing = TRUE),
+  10
+)
+
+inspect(top_strong_rules)
+
+# Summary of strong rules
+summary(strong_rules)
+```
+
+The analysis identified 3,998 strong association rules with confidence of at least 95% and lift greater than 1.5. One important rule showed that mushrooms with no odor were edible with 96.6% confidence and 41.95% support. This suggests that odor is strongly associated with mushroom classification in the dataset.
+
+# Step 8 - Visualizing Association Rules
+
+```{r}
+library(arulesViz)
+# Scatter plot of association rules
+plot(
+  strong_rules,
+  method = "scatterplot",
+  measure = c("support", "confidence"),
+  shading = "lift"
+)
+# Graph of top 10 strong rules
+plot(
+  top_strong_rules,
+  method = "graph"
+)
+```
+
+The scatterplot shows the relationship between support, confidence, and lift for the strong association rules. The network graph displays connections between mushroom characteristics and classification. These visualizations help identify important patterns in the association rules.
+
+
+# Step 9 - Insights and Recommendations
+
+## Key Findings
+
+The Apriori algorithm generated 5,814 association rules, with 3,998 meeting the stronger confidence and lift requirements.
+
+Mushrooms with foul odor were classified as poisonous with 100% confidence and 26.59% support.
+
+Mushrooms with no odor were classified as edible with 96.6% confidence and 41.95% support.
+
+## Recommendations
+
+Odor is an important characteristic when studying mushroom classification patterns.
+
+Support, confidence, and lift should be used together to evaluate association rules.
+
+Future analysis could examine additional mushroom characteristics and compare different support and confidence thresholds.
+
+## Limitations
+
+The results are based on the UCI Mushroom dataset and may not apply to other mushroom populations. Association rules identify patterns but do not establish causation. These findings should not be used to determine whether wild mushrooms are safe to eat.
+
+# Step 10 - References
+
+1. UCI Machine Learning Repository. (1987). *Mushroom Dataset*. https://archive.ics.uci.edu/dataset/73/mushroom
+
+2. Hahsler, M., Grün, B., & Hornik, K. (2005). arules – A computational environment for mining association rules and frequent item sets. *Journal of Statistical Software, 14*(15), 1–25. https://doi.org/10.18637/jss.v014.i15
+
+3. Hahsler, M. (2017). arulesViz: Interactive visualization of association rules with R. *The R Journal, 9*(2), 163–175. https://doi.org/10.32614/RJ-2017-047
+
+
+
+
+
+
+

@@ -1,0 +1,425 @@
+---
+title: "Govt Data Analysis"
+author: "Cody Conrad"
+date: "2026-11-28"
+output: word_document
+---
+
+# 1. Define Objectives
+
+The objective of this analysis is to compare the performance of Decision Tree and Random Forest algorithms in predicting flight delays. Both models will be evaluated using the same dataset and performance metrics. The results will help determine which algorithm is more effective and how flight delay predictions could support airline scheduling and resource allocation decisions.
+
+# 2. Data Collection & Understanding
+
+The dataset was obtained from the Bureau of Transportation Statistics through the U.S. government data catalog. It contains domestic flight records for January 2024, including airline information, scheduled departure times, flight distances, and departure delays.
+
+```{r}
+library(tidyverse)
+library(rpart)
+library(rpart.plot)
+library(randomForest)
+
+# Import the dataset
+flights <- read.csv("flights.csv")
+
+# Original dataset dimensions
+dim(flights)
+
+# Select relevant variables
+flights <- flights %>%
+  select(
+    DayOfWeek,
+    Reporting_Airline,
+    Origin,
+    Dest,
+    CRSDepTime,
+    CRSElapsedTime,
+    Distance,
+    DepDel15,
+    Cancelled
+  )
+
+# Selected dataset dimensions
+dim(flights)
+
+# Dataset structure
+str(flights)
+
+# Dataset summary
+summary(flights)
+
+# Preview the dataset
+head(flights)
+
+# Departure delay distribution
+table(flights$DepDel15)
+```
+
+The original dataset contains 547,271 observations and 110 variables. Nine relevant variables were selected for the analysis. Among flights with recorded departure delay labels, approximately 23.18% were delayed by 15 minutes or more. Missing values were identified in the departure delay variable and will be addressed during data preparation.
+
+# 3. Data Cleaning & Preparation
+
+The dataset was checked for missing values, and cancelled flights were excluded from the analysis. A random sample of 20,000 flights was selected to reduce processing time. Categorical variables were converted into factors, and the dataset was divided into training and testing sets using an 80/20 split.
+
+```{r}
+# Check for missing values
+colSums(is.na(flights))
+
+# Remove cancelled flights and missing values
+flights_clean <- flights %>%
+  filter(Cancelled == 0) %>%
+  drop_na() %>%
+  select(-Cancelled, -Origin, -Dest) %>%
+  mutate(
+    DayOfWeek = factor(DayOfWeek),
+    Reporting_Airline = factor(Reporting_Airline),
+    DepHour = CRSDepTime %/% 100,
+    DepDel15 = factor(DepDel15,
+                      levels = c(0, 1),
+                      labels = c("Not Delayed", "Delayed"))
+  ) %>%
+  select(-CRSDepTime)
+
+# Cleaned dataset dimensions
+dim(flights_clean)
+
+# Randomly sample 20,000 flights
+set.seed(123)
+
+flights_sample <- flights_clean %>%
+  slice_sample(n = 20000)
+
+# Sample dimensions
+dim(flights_sample)
+
+# Sample delay distribution
+table(flights_sample$DepDel15)
+
+# Split into training and testing sets
+set.seed(123)
+
+train_index <- sample(
+  1:nrow(flights_sample),
+  0.8 * nrow(flights_sample)
+)
+
+flights_train <- flights_sample[train_index, ]
+flights_test <- flights_sample[-train_index, ]
+
+# Training and testing dimensions
+dim(flights_train)
+dim(flights_test)
+```
+
+After data cleaning, a random sample of 20,000 flights was selected. The sample contained 15,373 non-delayed flights and 4,627 delayed flights. The data was divided into 16,000 training observations and 4,000 testing observations. Both models will use the same training and testing datasets to ensure a fair comparison.
+
+# 4. Exploratory Data Analysis (EDA)
+
+Exploratory data analysis was conducted to examine the distribution of flight delays and identify potential relationships between departure delays, scheduled departure hours, and airlines.
+
+```{r}
+# Distribution of flight delays
+ggplot(flights_sample, aes(x = DepDel15, fill = DepDel15)) +
+  geom_bar() +
+  scale_fill_manual(values = c("steelblue", "firebrick")) +
+  labs(title = "Distribution of Flight Delays",
+       x = "Departure Status",
+       y = "Number of Flights") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+# Delay rate by departure hour
+hourly_delays <- flights_sample %>%
+  group_by(DepHour) %>%
+  summarise(
+    Delay_Rate = mean(DepDel15 == "Delayed") * 100
+  )
+
+ggplot(hourly_delays, aes(x = DepHour, y = Delay_Rate)) +
+  geom_line(color = "steelblue", linewidth = 1) +
+  geom_point(color = "steelblue") +
+  scale_x_continuous(breaks = seq(0, 23, 2)) +
+  labs(title = "Flight Delay Rate by Departure Hour",
+       x = "Scheduled Departure Hour",
+       y = "Delay Rate (%)") +
+  theme_minimal()
+
+# Delay rate by airline
+airline_delays <- flights_sample %>%
+  group_by(Reporting_Airline) %>%
+  summarise(
+    Delay_Rate = mean(DepDel15 == "Delayed") * 100
+  ) %>%
+  arrange(desc(Delay_Rate))
+
+ggplot(airline_delays,
+       aes(x = reorder(Reporting_Airline, Delay_Rate),
+           y = Delay_Rate)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Flight Delay Rate by Airline",
+       x = "Airline Code",
+       y = "Delay Rate (%)") +
+  theme_minimal()
+
+# Display highest delay rates
+head(airline_delays, 5)
+```
+
+The exploratory analysis showed that most flights were not delayed. Flights scheduled during the early morning generally had lower delay rates, while delay rates increased throughout the day. Delay rates also varied by airline, with JetBlue and Alaska Airlines having the highest rates in the sample. These findings suggest that scheduled departure time and airline may be useful predictors of flight delays.
+
+# 5. Data Modeling & Analysis
+
+Decision Tree and Random Forest were selected because both algorithms can perform classification using numerical and categorical variables. A Decision Tree provides an interpretable model, while Random Forest combines multiple decision trees to improve predictive performance. Both models were trained and evaluated using the same datasets.
+
+## 5.1 Decision Tree
+
+```{r}
+# Build Decision Tree model
+set.seed(123)
+
+tree_model <- rpart(
+  DepDel15 ~ .,
+  data = flights_train,
+  method = "class"
+)
+
+# Model summary
+print(tree_model)
+
+# Visualize Decision Tree
+rpart.plot(tree_model)
+
+# Generate predictions
+tree_predictions <- predict(
+  tree_model,
+  newdata = flights_test,
+  type = "class"
+)
+
+# Confusion matrix
+tree_confusion <- table(
+  Actual = flights_test$DepDel15,
+  Predicted = tree_predictions
+)
+
+tree_confusion
+
+# Calculate accuracy
+tree_accuracy <- mean(
+  tree_predictions == flights_test$DepDel15
+)
+
+tree_accuracy
+```
+
+## 5.2 Random Forest
+
+```{r}
+# Build Random Forest model
+set.seed(123)
+
+rf_model <- randomForest(
+  DepDel15 ~ .,
+  data = flights_train,
+  ntree = 100,
+  importance = TRUE
+)
+
+# Model summary
+print(rf_model)
+
+# Generate predictions
+rf_predictions <- predict(
+  rf_model,
+  newdata = flights_test
+)
+
+# Confusion matrix
+rf_confusion <- table(
+  Actual = flights_test$DepDel15,
+  Predicted = rf_predictions
+)
+
+rf_confusion
+
+# Calculate accuracy
+rf_accuracy <- mean(
+  rf_predictions == flights_test$DepDel15
+)
+
+rf_accuracy
+
+# Variable importance
+importance(rf_model)
+
+# Variable importance plot
+varImpPlot(rf_model)
+```
+
+## 5.3 Model Improvement
+
+The initial models struggled to correctly identify delayed flights due in part to the imbalance in the target variable. Model adjustments were made to increase the importance of correctly identifying delayed flights and improve classification performance.
+
+```{r}
+# Adjust Decision Tree
+set.seed(123)
+
+tree_improved <- rpart(
+  DepDel15 ~ .,
+  data = flights_train,
+  method = "class",
+  parms = list(loss = matrix(c(0, 1, 3, 0),
+                            nrow = 2, byrow = TRUE)),
+  control = rpart.control(cp = 0.001, maxdepth = 5)
+)
+
+# Visualize improved Decision Tree
+rpart.plot(tree_improved)
+
+# Improved Decision Tree predictions
+tree_improved_predictions <- predict(
+  tree_improved,
+  newdata = flights_test,
+  type = "class"
+)
+
+tree_improved_confusion <- table(
+  Actual = flights_test$DepDel15,
+  Predicted = tree_improved_predictions
+)
+
+tree_improved_confusion
+
+tree_improved_accuracy <- mean(
+  tree_improved_predictions == flights_test$DepDel15
+)
+
+tree_improved_accuracy
+
+# Adjust Random Forest
+set.seed(123)
+
+rf_improved <- randomForest(
+  DepDel15 ~ .,
+  data = flights_train,
+  ntree = 100,
+  classwt = c("Not Delayed" = 1, "Delayed" = 3),
+  importance = TRUE
+)
+
+# Improved Random Forest predictions
+rf_improved_predictions <- predict(
+  rf_improved,
+  newdata = flights_test
+)
+
+rf_improved_confusion <- table(
+  Actual = flights_test$DepDel15,
+  Predicted = rf_improved_predictions
+)
+
+rf_improved_confusion
+
+rf_improved_accuracy <- mean(
+  rf_improved_predictions == flights_test$DepDel15
+)
+
+rf_improved_accuracy
+```
+
+The original Decision Tree achieved an accuracy of 76.25% but failed to identify any delayed flights. The original Random Forest achieved an accuracy of 73.30% and correctly identified 108 delayed flights. After adjusting the models to address class imbalance, the Decision Tree correctly identified 486 delayed flights, while Random Forest identified 144. Although overall accuracy decreased, the adjusted models were more effective at identifying delays. Scheduled departure hour was also identified as the first splitting variable in the adjusted Decision Tree.
+
+# 6. Visualization & Reporting
+
+Model performance was compared using accuracy, precision, recall, F1-score, and balanced accuracy. Multiple evaluation metrics were used because the dataset contained substantially more non-delayed flights than delayed flights.
+
+```{r}
+# Function to calculate performance metrics
+calculate_metrics <- function(cm) {
+  TN <- cm[1, 1]
+  FP <- cm[1, 2]
+  FN <- cm[2, 1]
+  TP <- cm[2, 2]
+
+  accuracy <- (TP + TN) / sum(cm)
+  precision <- ifelse(TP + FP == 0, NA, TP / (TP + FP))
+  recall <- TP / (TP + FN)
+  specificity <- TN / (TN + FP)
+  f1 <- 2 * TP / (2 * TP + FP + FN)
+  balanced_accuracy <- (recall + specificity) / 2
+
+  c(
+    Accuracy = accuracy,
+    Precision = precision,
+    Recall = recall,
+    F1_Score = f1,
+    Balanced_Accuracy = balanced_accuracy
+  )
+}
+
+# Compare all four models
+model_comparison <- rbind(
+  "Original Decision Tree" = calculate_metrics(tree_confusion),
+  "Adjusted Decision Tree" = calculate_metrics(tree_improved_confusion),
+  "Original Random Forest" = calculate_metrics(rf_confusion),
+  "Adjusted Random Forest" = calculate_metrics(rf_improved_confusion)
+)
+
+# Display performance comparison
+knitr::kable(round(model_comparison * 100, 2),
+             caption = "Model Performance Comparison (%)")
+
+# Baseline accuracy
+baseline_accuracy <- mean(
+  flights_test$DepDel15 == "Not Delayed"
+)
+
+baseline_accuracy
+
+# Prepare data for visualization
+comparison_plot <- as.data.frame(model_comparison) %>%
+  rownames_to_column("Model") %>%
+  select(Model, Accuracy, Recall, Balanced_Accuracy) %>%
+  pivot_longer(
+    cols = -Model,
+    names_to = "Metric",
+    values_to = "Score"
+  )
+
+# Model performance comparison plot
+ggplot(comparison_plot,
+       aes(x = Model, y = Score * 100, fill = Metric)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  labs(title = "Machine Learning Model Performance",
+       x = "Model",
+       y = "Performance (%)",
+       fill = "Metric") +
+  theme_minimal()
+```
+
+The original Decision Tree had the highest overall accuracy of 76.25%, which was equal to the baseline accuracy. However, it failed to identify any delayed flights. The adjusted Decision Tree achieved the highest recall, F1-score, and balanced accuracy at 51.16%, 38.48%, and 57.71%, respectively. These results demonstrate why multiple performance metrics are important when evaluating models with imbalanced data.
+
+# 7. Insights & Recommendations
+
+Based on the results, the adjusted Decision Tree was the most useful model for identifying potential flight delays. Although it had lower overall accuracy, it correctly identified 486 of the 950 delayed flights in the testing dataset.
+
+Airlines could use flight delay predictions to support scheduling, staffing, and resource allocation decisions. Flights identified as having a higher risk of delay could receive additional monitoring or operational support. The exploratory analysis also showed that flights scheduled during the early morning generally experienced fewer delays.
+
+The models still have limitations, including a high number of incorrect predictions. The dataset only represents January 2024, and additional variables such as weather conditions, airport congestion, and previous flight delays could potentially improve performance. The adjusted models were also evaluated using the same testing dataset after reviewing the initial results. Further validation using new flight data is recommended before implementing either model in actual airline operations.
+
+# 8. References
+
+U.S. Department of Transportation, Bureau of Transportation Statistics. (2024). Reporting Carrier On-Time Performance: January 2024. https://www.transtats.bts.gov/
+
+U.S. Government. (n.d.). BTS Flight Data. Data.gov. https://catalog.data.gov/dataset/bts-flight-data
+
+
+
+
+
+
+
+
+
